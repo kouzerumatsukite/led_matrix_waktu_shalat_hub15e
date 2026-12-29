@@ -1,0 +1,32 @@
+name: Matrix Link checks (ESP32)
+on:
+  push:
+  pull_request:
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y libssl-dev
+      - run: sh tests/matrix-link/run.sh
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: 1.1.1
+      - run: |
+          arduino-cli config init --overwrite
+          arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core install esp32:esp32@3.0.7 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          python3 -m venv /tmp/matrix-python
+          /tmp/matrix-python/bin/python -m pip install pyserial reedsolo bitstring cryptography
+          echo /tmp/matrix-python/bin >> "$GITHUB_PATH"
+          arduino-cli lib install 'Adafruit GFX Library@1.12.4' 'ESP32 HUB75 LED MATRIX PANEL DMA Display@3.0.12'
+      - run: |
+          d=/tmp/matrix-link/led_matrix_waktu_shalat_copy_20230311153529
+          mkdir -p "$d"
+          cp *.ino *.h "$d/"
+          printf '#pragma once\n#define MATRIX_LINK_KEY "compile-test-only-do-not-flash"\n#define MATRIX_LINK_DIRECT_SSID "compile-only"\n#define MATRIX_LINK_DIRECT_PASSWORD "compile-only-password"\n' >"$d/matrix_link_config.h"
+          arduino-cli compile --fqbn esp32:esp32:esp32 "$d"
