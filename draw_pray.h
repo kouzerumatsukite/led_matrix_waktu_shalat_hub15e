@@ -75,6 +75,7 @@ void drawJam(int8_t x, int8_t y, tm_with_millis t, int editMode = -1){
   dma_display->print(buf);
 }
 
+static int32_t matrixPrayerSeconds(int k,const struct tm&t);
 const char* prayTimesNameFull[] = {  "Imsak", "Shubuh", "Syuruq",  "Dhuha",  "Dzuhur", "Ashar", "Maghrib",  "Isya",};
 const char* prayTimesNameShort[] = {  "Imsk", "Subh", "Syrq", "Duha",  "Zuhr", "Ashr", "Mgrb", "Isya",};
 
@@ -90,11 +91,11 @@ void drawPesan(int8_t x, int8_t y, tm_with_millis t){
   int32_t waktu,jelang=100000,sedang=0,salat=-1;
   waktu = t.tm.tm_sec+t.tm.tm_min*60+t.tm.tm_hour*3600;
   for(int k=0;k<sizeof(praycheck);k++){
-    int32_t w = ((prayTimeParse(praycheck[k], t.tm.tm_mday, t.tm.tm_mon)*60-waktu+20*60)%(3600*24)+(3600*24))%(3600*24)-20*60;
+    int32_t w = ((matrixPrayerSeconds(praycheck[k],t.tm)-waktu+20*60)%(3600*24)+(3600*24))%(3600*24)-20*60;
     if(w<jelang){ jelang = w; salat = praycheck[k]; }
   }
   for(int k=0;k<8;k++){
-    int32_t v = ((prayTimeParse(k, t.tm.tm_mday, t.tm.tm_mon)*60-waktu)%(3600*24)+(3600*24))%(3600*24);
+    int32_t v = ((matrixPrayerSeconds(k,t.tm)-waktu)%(3600*24)+(3600*24))%(3600*24);
     if(v>sedang){ sedang = v; sedangsalat = k; }
   }
   if(jelang<0){
@@ -133,7 +134,7 @@ void drawPesan(int8_t x, int8_t y, tm_with_millis t){
 void drawJadwal(int8_t x, int8_t y, tm t){
   dma_display->setFont();
   for(char z=0;z<8;z++){
-    int16_t praytime = prayTimeParse(z, t.tm_mday, t.tm_mon);
+    int16_t praytime = matrixPrayerSeconds(z,t)/60;
     dma_display->setCursor(x, y+8*z);
     dma_display->setTextColor((sedangsalat!=z)?color444(0,8,0):color444(15,15,15));
     dma_display->print(prayTimesNameShort[z]);

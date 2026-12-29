@@ -1,4 +1,5 @@
 #include "ds1307.h"
+#include "matrix_device_defaults.h"
 #include <time.h>
 #include <WiFi.h>
 
@@ -30,6 +31,9 @@ class Timekeeper {
     DS1307 rtc;
     bool time_ntp_synced = false;
     bool time_rtc_synced = false;
+    bool peerClock = false;
+    time_t peerSyncTime=0;
+    int64_t peerSyncMillis=0;
     int64_t time_last_millis = 0;
     int64_t wifi_last_millis = 0;
     int64_t last_sync_millis = 0;
@@ -49,6 +53,9 @@ class Timekeeper {
         _scl = scl;
     }
 
+    uint8_t peerClockQuality() const { return time_ntp_synced?2:time_rtc_synced?1:0; }
+    void setPeerWallTime(time_t t,unsigned ms){peerClock=true;peerSyncTime=t;peerSyncMillis=millis64()-ms;}
+    int getPeerClockMillis(){return peerClock?(millis64()-peerSyncMillis)%1000:time_ntp_synced?getMillisFromInternalRTC():time_rtc_synced?getMillisFromExternalRTC():getMillisFromCPU();}
     void setUnixTimeCPU(time_t unix_time){
         last_sync_time = unix_time;
         last_sync_millis = millis64();
@@ -71,7 +78,7 @@ class Timekeeper {
             struct timeval tv;
             gettimeofday(&tv, nullptr);
             last_sync_time = tv.tv_sec;
-            last_sync_millis = millis64() - tv.tv_usec;
+            last_sync_millis = millis64() - tv.tv_usec/1000;
             time_ntp_synced = true;
             Serial.println("Synced to last NTP time");
         }else{
@@ -144,6 +151,7 @@ class Timekeeper {
             
             Serial.println("NTP Lease Expired. Internal System Clock re-anchored to DS1307.");
             
+            peerClock=false;
             // Update tracking variables to prevent jumpiness
             last_sync_time = rtc_now;
             last_sync_millis = millis64();
@@ -159,8 +167,8 @@ class Timekeeper {
         if ( WiFi.status() != WL_CONNECTED ) {
             if( millis64() - wifi_last_millis >= 0) {
                 wifi_last_millis = millis64() + 15000;
-                WiFi.begin(ssid, password);
-                Serial.printf("Connecting WiFi to %s ...\n",ssid);
+                matrixDeviceConnectSta();
+                Serial.println("Connecting WiFi to configured STA ...");
             }
             return;
         }
@@ -190,6 +198,7 @@ class Timekeeper {
             now = time(nullptr);
 
             time_ntp_synced = true;
+            peerClock=false;
             Serial.println("NTP time synchronized!");
     
             last_sync_time = now;
@@ -202,9 +211,7 @@ class Timekeeper {
                 time_rtc_synced = true;
                 Serial.println("RTC time set from NTP.");
             }
-            // Disconnect WiFi after syncing
-            WiFi.disconnect(true);
-            Serial.println("WiFi disconnected.");
+            // Keep STA connected for discovery, sync and Matrix Link streaming.
         }
     }
 
@@ -270,6 +277,7 @@ class Timekeeper {
         // Even though we just synced Internal to External, we return the 
         // External RTC time directly here as it is the current "Authority".
 
+        if (peerClock) return peerSyncTime+(millis64()-peerSyncMillis)/1000;
         // If NTP time is synced, use it
         if (time_ntp_synced){
             return getUnixTimeFromInternalRTC();
@@ -284,6 +292,7 @@ class Timekeeper {
     }
 
     void setUnixTime(time_t unix_time){
+        peerClock=false;
         setUnixTimeCPU(unix_time);
         setUnixTimeNTP(unix_time);
         setUnixTimeRTC(unix_time);

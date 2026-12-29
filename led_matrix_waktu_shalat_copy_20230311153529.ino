@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include "matrix_device_defaults.h"
 #include <ESPmDNS.h>
 //#include <NetworkUdp.h>
 #include <ArduinoOTA.h>
@@ -9,12 +10,11 @@
 //#define TVOUT
 #define HUBDMA
 
-const char* ssid = "SABAR";
-const char* password = "S484R1977";
 
 #include "timekeeper.h"
 #include "hijri.h"
 #include <WiFi.h>
+#include "matrix_link.h"
 #include <Adafruit_GFX.h>
 #include "unscii_8x168pt7b.h"
 #include "buttons.h"
@@ -44,18 +44,20 @@ void init_server_stuffs(){
   sprintf(buff, "Kouzeru-%llX", (unsigned long long)ESP.getEfuseMac());
 
   // If you want both AP and STA:
-  WiFi.mode(WIFI_AP_STA);
+  WiFi.mode(matrixDeviceHasAP()?WIFI_AP_STA:WIFI_STA);
+  // Keep the two SoftAP subnets distinct when the ESP32 uses the JWS AP as fallback.
+  if (matrixDeviceHasAP() && sizeof(MATRIX_LINK_DIRECT_SSID)>1) WiFi.softAPConfig(IPAddress(192,168,5,1),IPAddress(192,168,5,1),IPAddress(255,255,255,0));
 
   // start SoftAP (uncommented) — choose a soft AP password or NULL for open
-  WiFi.softAP(buff, "kouzerumatsukite");
+  if(matrixDeviceHasAP()) WiFi.softAP(buff,MATRIX_DEVICE_AP_PASSWORD);
   Serial.print("Started SoftAP with SSID: ");
   Serial.println(buff);
 
   WiFi.persistent(false);
   // start STA connection
-  WiFi.begin(ssid, password);
+  matrixDeviceConnectSta();
   Serial.print("Connecting to STA ");
-  Serial.println(ssid);
+  Serial.println("configured network");
   /*
   // wait for connection (with timeout)
   unsigned long start = millis();
@@ -73,7 +75,9 @@ void init_server_stuffs(){
     Serial.println("STA not connected (timeout). Check credentials / AP mode.");
   }
   */
-  // OTA setup (unchanged)
+  // Never start unauthenticated OTA.
+  if(!matrixDeviceHasOTA())return;
+  // OTA setup
   ArduinoOTA
     .onStart([]() {
       String type;
@@ -111,7 +115,7 @@ void init_server_stuffs(){
 
   ArduinoOTA.setPort(80);
   ArduinoOTA.setHostname("kouzeru");
-  ArduinoOTA.setPassword("kouzerumatsukite");
+  ArduinoOTA.setPassword(MATRIX_DEVICE_OTA_PASSWORD);
 
   ArduinoOTA.begin();
 }
@@ -137,6 +141,10 @@ int brightness = 128;
 
 #include <Preferences.h>
 Preferences prefs;
+
+int editMode = 0;
+int dateDelta = 0;
+#include "matrix_link_adapter.h"
 
 void demo_A(){
   draw_particles(millis());
@@ -183,6 +191,7 @@ void setup() {
 
   Serial.printf("After display init : %d bytes",ESP.getFreeHeap());
 
+  WiFi.persistent(false);
   rtc.begin();
 
   int last_millis = millis();
@@ -201,6 +210,8 @@ void setup() {
   heapWidgetInit(*dma_display);
 
   qoicapture = new QOIcapture(dma_display->getBuffer(), pixel, refresh);
+  matrixRoutes();
+  matrixLink.begin();
 }
 
 time_t now;
@@ -212,8 +223,8 @@ void demo_0(int editMode=0, int dateDelta=0){
   delay(20);
   dma_display->fillScreen(color444(0,0,0));
 
-  now = rtc.getUnixTimeFromInternalRTC()+dateDelta;
-  timeinfo.millis = rtc.getMillisFromInternalRTC();
+  now = rtc.getUnixTime()+dateDelta;
+  timeinfo.millis = rtc.getPeerClockMillis();
   timeinfo.tm = *localtime(&now);
   int off = timeinfo.tm.tm_hour/3;
   drawHari  ( 1+off,2,timeinfo,editMode-0);
@@ -266,13 +277,13 @@ void demo_3(){
   heapWidgetLoop();
 }
 
-int editMode = 0;
-int dateDelta = 0;
-
 int lastDemo = 0;
 int lastDemoMillis = 0;
 void loop() {
   rtc.sync();
+  matrixServer.handleClient();
+  matrixLink.poll();
+  matrixUi.apply(matrixLink,matrixControl);
   
   if (Serial.available() > 0) {
     // Bounded buffer size perfectly tailored to your class safety limits
@@ -295,7 +306,7 @@ void loop() {
     }
   }
 
-  if(millis() > lastqoimillis){
+  if(millis() > lastqoimillis && !matrixLink.mirrored()){
     switch(demo){
       case -2:
 
@@ -336,11 +347,12 @@ void loop() {
   lastDemo = demo;
 
   buttons.refresh();
+  uint8_t remoteButton=matrixButton;matrixButton=0;
   if( editMode == 0 ){
-    if(buttons.released(0)){
+    if(buttons.released(0)||remoteButton==1){
       demo += 1;
     }
-    if(buttons.released(1)){
+    if(buttons.released(1)||remoteButton==2){
       brightness -= 16;
       if(brightness<1) brightness=1;
       dma_display->setBrightness(brightness);
@@ -349,7 +361,7 @@ void loop() {
     if(buttons.released(2)){
       if(demo==0) editMode += 1;
     }
-    if(buttons.released(3)){
+    if(buttons.released(3)||remoteButton==3){
       brightness += 16;
       if(brightness>255) brightness=255;
       dma_display->setBrightness(brightness);
@@ -403,5 +415,6 @@ void loop() {
     }
   }
 
-  ArduinoOTA.handle();
+  if(matrixDeviceHasOTA())ArduinoOTA.handle();
+  matrixLink.afterDraw();
 }
