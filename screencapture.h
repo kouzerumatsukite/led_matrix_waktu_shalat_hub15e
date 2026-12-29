@@ -30,11 +30,15 @@ class QOIcapture {
     uint8_t buffer_idx;
 
     void flushbuf(uint8_t *buff, uint8_t bufsize){
-      for(int i=0; i<bufsize; i++)
-        buffer[buffer_end++] = buff[i];
+      // Safety guard: Don't write past the end of the 256-byte internal buffer
+      for(int i=0; i<bufsize; i++) {
+        if (buffer_end < 255) {
+          buffer[buffer_end++] = buff[i];
+        }
+      }
     }
     uint8_t availablebuf(){
-      return (uint8_t)(buffer_end-buffer_idx);
+      return (uint8_t)(buffer_end - buffer_idx);
     }
     uint8_t readbuf(){
       if(availablebuf())
@@ -43,6 +47,20 @@ class QOIcapture {
     }
     void rollbackbuf(uint8_t bytes){
       buffer_idx -= bytes;
+    }
+    
+    // Add this helper to clean up used data chunks safely
+    void resetbuf() {
+      if (buffer_idx == buffer_end) {
+        buffer_idx = 0;
+        buffer_end = 0;
+      } else if (buffer_idx > 0) {
+        // Shift remaining unparsed bytes (rolled back fragments) to the start
+        uint8_t remaining = availablebuf();
+        memmove(buffer, &buffer[buffer_idx], remaining);
+        buffer_idx = 0;
+        buffer_end = remaining;
+      }
     }
 
   public:
@@ -106,8 +124,8 @@ class QOIcapture {
     //  11111100 00110001                   - (2-bytes) QOI rgb565 mode diff
     //  11111100 01000000                   - (2-bytes) RAW rgb888 start
     //  11111100 01000001                   - (2-bytes) RAW rgb565 start
-    //  11111100 01010000                   - (2-bytes) scanline mode
-    //  11111100 01010001                   - (2-bytes) 8x8 scanline mode
+    //  11111100 01010000                   - (2-bytes) 8x8 scanline mode off
+    //  11111100 01010001                   - (2-bytes) 8x8 scanline mode on
     //  11111100 01100001                   - (2-bytes) realtime mode
 
     //  RAW DATA
@@ -280,7 +298,9 @@ class QOIcapture {
             break;
           }
         }
+      // ... (end of your while availablebuf loop) ...
       }
+      resetbuf(); // Clean up index offsets now that processing this chunk is done
       return true;
     }
 };

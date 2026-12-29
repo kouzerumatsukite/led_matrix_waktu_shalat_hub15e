@@ -26,12 +26,12 @@ const char* password = "S484R1977";
 uint64_t lastMillis2 = 0;
 
 // ESP32
-//Timekeeper rtc(23, 22);
-//Buttons buttons(36, 39, 34, 35);
+Timekeeper rtc(23, 22);
+Buttons buttons(36, 39, 34, 35);
 
 // ESP32-S2
-Timekeeper rtc(33, 35);
-Buttons buttons(7, 11, 9, 12);
+//Timekeeper rtc(33, 35);
+//Buttons buttons(7, 11, 9, 12);
 
 //#include "draw_ntp.h"
 #include "draw_particles.h"
@@ -157,7 +157,8 @@ void demo_A(){
 }
 
 void setup() {
-  Serial.begin(115200);
+  Serial.setRxBufferSize(16384);
+  Serial.begin(921600);
   Serial.printf("Inital free heap   : %d bytes",ESP.getFreeHeap());
   buttons.begin();
   buttons.refresh();
@@ -166,7 +167,7 @@ void setup() {
   last_display_mode = prefs.getChar("display-mode", 0);
   last_enable_debug = prefs.getChar("enable-debug", 0);
   last_brightness   = prefs.getChar("brightness", 128);
-  last_enable_debug = false;
+  last_enable_debug = true;
   if(buttons.holded(0)){ last_display_mode = 0; }
   if(buttons.holded(1)){ last_display_mode = 1; }
   if(buttons.holded(2)){ last_display_mode = 2; }
@@ -273,13 +274,25 @@ int lastDemoMillis = 0;
 void loop() {
   rtc.sync();
   
-  if( Serial.available() > 0 ){
-    do {
-      uint8_t data = Serial.read();
-      if (qoicapture->refresh(&data, 1)){
-        lastqoimillis = millis() + 5000;
-      };
-    } while(Serial.available() > 0);
+  if (Serial.available() > 0) {
+    // Bounded buffer size perfectly tailored to your class safety limits
+    //uint8_t myBuffer[32]; 
+
+    while (Serial.available() > 0) {
+      unsigned char myByte = Serial.read();
+      if (qoicapture->refresh(&myByte, 1)) {
+          lastqoimillis = millis() + 5000;
+      }
+      // Read only what's available, maxing out at 128 bytes per batch
+      //size_t bytesToRead = std::min((int)Serial.available(), (int)sizeof(myBuffer));
+      //size_t bytesRead = Serial.readBytes(myBuffer, bytesToRead);
+
+      //if (bytesRead > 0) {
+      //  if (qoicapture->refresh(myBuffer, bytesRead)) {
+      //    lastqoimillis = millis() + 5000;
+      //  }
+      //}
+    }
   }
 
   if(millis() > lastqoimillis){
